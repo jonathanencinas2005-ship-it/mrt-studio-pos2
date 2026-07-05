@@ -1,0 +1,1134 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+<title>Kasir Studio 2026</title>
+<meta name="description" content="Sistem Kasir Studio Foto"/>
+<meta name="theme-color" content="#1d4ed8"/>
+<link rel="manifest" href="manifest.json"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:#f1f5f9;min-height:100vh}
+input,select,button{font-family:inherit}
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:#f1f5f9}
+::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:3px}
+@media print{
+  body{background:#fff}
+  .no-print{display:none!important}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// ============================================================
+// LOCALSTORAGE HELPERS
+// (Ganti bagian ini dengan Firebase untuk versi cloud)
+// ============================================================
+const DB = {
+  get(key) {
+    try { const v = localStorage.getItem("ks2026_" + key); return v ? JSON.parse(v) : null; }
+    catch { return null; }
+  },
+  set(key, value) {
+    try { localStorage.setItem("ks2026_" + key, JSON.stringify(value)); return true; }
+    catch { return false; }
+  },
+  remove(key) {
+    try { localStorage.removeItem("ks2026_" + key); return true; }
+    catch { return false; }
+  }
+};
+
+// ============================================================
+// UTILS
+// ============================================================
+function formatRp(n) {
+  return "Rp" + (n || 0).toLocaleString("id-ID");
+}
+function nowJKT() {
+  return new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Jakarta" }));
+}
+function fmtDate(d) {
+  const dd = String(d.getDate()).padStart(2,"0");
+  const mm = String(d.getMonth()+1).padStart(2,"0");
+  const yy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2,"0");
+  const mi = String(d.getMinutes()).padStart(2,"0");
+  return `${dd}/${mm}/${yy} ${hh}:${mi}`;
+}
+function fmtDateKey(d) {
+  return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}${String(d.getDate()).padStart(2,"0")}`;
+}
+function fmtMonthKey(d) {
+  return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}`;
+}
+function fmtMonthLabel(mk) {
+  const months = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+  const y = mk.slice(0,4); const m = parseInt(mk.slice(4))-1;
+  return `${months[m]} ${y}`;
+}
+function genTrxId(dateKey, seq) {
+  return `TRX-${dateKey}-${String(seq).padStart(3,"0")}`;
+}
+function uid() { return Math.random().toString(36).slice(2,10); }
+
+// ============================================================
+// RECEIPT HTML FOR PRINT
+// ============================================================
+function buildReceiptHTML(trx) {
+  const addOnRows = (trx.addons||[]).map(a =>
+    `<tr><td style="padding:2px 0">${a.name} (${a.qty} ${a.unit})</td><td style="text-align:right;white-space:nowrap">Rp${(a.price*a.qty).toLocaleString("id-ID")}</td></tr>`
+  ).join("");
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:'Courier New',monospace;font-size:12px;width:300px;padding:14px;background:#fff;color:#000}
+.center{text-align:center}.bold{font-weight:bold}.lg{font-size:15px}.sm{font-size:11px}
+hr{border:none;border-top:1px dashed #000;margin:6px 0}
+table{width:100%;border-collapse:collapse}td{vertical-align:top;padding:1px 0}
+.total-row td{font-weight:bold;font-size:14px;padding-top:6px}
+</style></head><body>
+<div class="center bold lg">KASIR STUDIO 2026</div>
+<div class="center sm" style="margin-top:2px">MRT Photobooth</div>
+<hr>
+<div class="center sm">${trx.id}</div>
+<div class="center sm">${trx.datetime}</div>
+${trx.customer ? `<div class="center sm">Pelanggan: ${trx.customer}</div>` : ""}
+${trx.wa ? `<div class="center sm">WA: ${trx.wa}</div>` : ""}
+<hr>
+<table>
+<tr><td>Studio</td><td style="text-align:right">${trx.studioName}</td></tr>
+<tr><td>Paket: ${trx.packageName}</td><td style="text-align:right;white-space:nowrap">Rp${(trx.packagePrice||0).toLocaleString("id-ID")}</td></tr>
+${addOnRows}
+<tr><td colspan="2"><hr style="margin:4px 0"></td></tr>
+<tr class="total-row"><td>TOTAL</td><td style="text-align:right">Rp${(trx.total||0).toLocaleString("id-ID")}</td></tr>
+</table>
+<hr>
+<div class="center sm" style="margin-top:6px;line-height:1.5">Terima kasih telah menggunakan<br/>layanan kami</div>
+</body></html>`;
+}
+
+// ============================================================
+// SMALL COMPONENTS
+// ============================================================
+function Toast({ msg, type, onClose }) {
+  useEffect(() => { const t = setTimeout(onClose, 3000); return () => clearTimeout(t); }, []);
+  const bg = type === "error" ? "#dc2626" : type === "warn" ? "#d97706" : "#16a34a";
+  return (
+    <div style={{position:"fixed",bottom:24,left:"50%",transform:"translateX(-50%)",background:bg,
+      color:"#fff",padding:"10px 22px",borderRadius:8,zIndex:9999,fontSize:14,fontWeight:600,
+      boxShadow:"0 4px 16px rgba(0,0,0,.25)",minWidth:220,textAlign:"center",whiteSpace:"nowrap"}}>
+      {msg}
+    </div>
+  );
+}
+
+function Modal({ title, children, onClose }) {
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:1000,
+      display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{background:"#fff",borderRadius:10,width:"100%",maxWidth:440,
+        maxHeight:"90vh",overflow:"auto",boxShadow:"0 8px 32px rgba(0,0,0,.3)"}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+          padding:"14px 16px",borderBottom:"1px solid #e5e7eb",position:"sticky",top:0,background:"#fff"}}>
+          <span style={{fontWeight:700,fontSize:16}}>{title}</span>
+          <button onClick={onClose} style={{background:"none",border:"none",fontSize:22,
+            cursor:"pointer",color:"#6b7280",lineHeight:1,padding:"0 4px"}}>×</button>
+        </div>
+        <div style={{padding:16}}>{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function ConfirmModal({ msg, onConfirm, onCancel }) {
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.5)",zIndex:1100,
+      display:"flex",alignItems:"center",justifyContent:"center",padding:16}}>
+      <div style={{background:"#fff",borderRadius:10,width:"100%",maxWidth:340,
+        padding:24,boxShadow:"0 8px 32px rgba(0,0,0,.3)"}}>
+        <div style={{textAlign:"center",fontSize:36,marginBottom:12}}>⚠️</div>
+        <p style={{fontWeight:600,fontSize:15,marginBottom:20,textAlign:"center",color:"#374151"}}>{msg}</p>
+        <div style={{display:"flex",gap:10,justifyContent:"center"}}>
+          <button onClick={onCancel} style={{background:"#f3f4f6",color:"#374151",border:"none",
+            borderRadius:7,padding:"9px 22px",fontWeight:600,fontSize:14,cursor:"pointer"}}>Batal</button>
+          <button onClick={onConfirm} style={{background:"#dc2626",color:"#fff",border:"none",
+            borderRadius:7,padding:"9px 22px",fontWeight:600,fontSize:14,cursor:"pointer"}}>Ya, Hapus</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const INP = {width:"100%",border:"1px solid #d1d5db",borderRadius:7,padding:"9px 11px",
+  fontSize:14,outline:"none",boxSizing:"border-box",marginBottom:10,background:"#fff"};
+
+// ============================================================
+// RECEIPT PREVIEW
+// ============================================================
+function ReceiptPreview({ trx }) {
+  const addons = trx.addons || [];
+  return (
+    <div style={{fontFamily:"'Courier New',monospace",fontSize:12,background:"#fff",
+      border:"1px dashed #94a3b8",borderRadius:8,padding:14,maxWidth:280,margin:"0 auto"}}>
+      <div style={{textAlign:"center",fontWeight:700,fontSize:14,marginBottom:1}}>KASIR STUDIO 2026</div>
+      <div style={{textAlign:"center",fontSize:11,color:"#555",marginBottom:4}}>MRT Photobooth</div>
+      <div style={{borderTop:"1px dashed #999",borderBottom:"1px dashed #999",
+        padding:"5px 0",margin:"4px 0",fontSize:11,color:"#555",textAlign:"center",lineHeight:1.6}}>
+        {trx.id || "TRX-----------"}<br/>
+        {trx.datetime || fmtDate(nowJKT())}
+        {trx.customer && <><br/>Pelanggan: {trx.customer}</>}
+        {trx.wa && <><br/>WA: {trx.wa}</>}
+      </div>
+      <div style={{fontSize:12}}>
+        <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
+          <span>Studio</span><span style={{fontWeight:600}}>{trx.studioName||"-"}</span>
+        </div>
+        {trx.packageName && (
+          <div style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
+            <span>Paket: {trx.packageName}</span>
+            <span style={{whiteSpace:"nowrap"}}>{formatRp(trx.packagePrice)}</span>
+          </div>
+        )}
+        {addons.map((a,i) => (
+          <div key={i} style={{display:"flex",justifyContent:"space-between",marginBottom:3}}>
+            <span>{a.name} ({a.qty} {a.unit})</span>
+            <span style={{whiteSpace:"nowrap"}}>{formatRp(a.price*a.qty)}</span>
+          </div>
+        ))}
+        <div style={{borderTop:"1px dashed #999",marginTop:6,paddingTop:6,
+          display:"flex",justifyContent:"space-between",fontWeight:700,fontSize:14}}>
+          <span>TOTAL</span><span>{formatRp(trx.total||0)}</span>
+        </div>
+      </div>
+      <div style={{textAlign:"center",borderTop:"1px dashed #999",marginTop:8,
+        paddingTop:6,fontSize:10,color:"#777",lineHeight:1.5}}>
+        Terima kasih telah menggunakan<br/>layanan kami
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// TRANSACTION PAGE
+// ============================================================
+function TransactionPage({ studios, packages, addons, onSave, showToast }) {
+  const [selStudio, setSelStudio] = useState(null);
+  const [selPackage, setSelPackage] = useState(null);
+  const [selAddons, setSelAddons] = useState({});
+  const [customer, setCustomer] = useState("");
+  const [wa, setWa] = useState("");
+  const [studioSearch, setStudioSearch] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const activeStudios = studios.filter(s => s.active);
+  const filteredStudios = activeStudios.filter(s =>
+    s.name.toLowerCase().includes(studioSearch.toLowerCase()));
+  const studioPkgs = selStudio ? packages.filter(p => p.studioId === selStudio.id) : [];
+  const studioAddons = selStudio ? addons.filter(a => a.studioId === selStudio.id) : [];
+
+  const addonTotal = studioAddons.reduce((sum, a) => {
+    return sum + ((selAddons[a.id] || 0) * a.price);
+  }, 0);
+  const total = (selPackage?.price || 0) + addonTotal;
+
+  const now = nowJKT();
+  const trxPreview = {
+    id: "TRX-" + fmtDateKey(now) + "-???",
+    datetime: fmtDate(now),
+    studioName: selStudio?.name || "",
+    packageName: selPackage?.name || "",
+    packagePrice: selPackage?.price || 0,
+    addons: studioAddons.filter(a => (selAddons[a.id]||0) > 0).map(a => ({
+      name: a.name, qty: selAddons[a.id]||0, unit: a.unit, price: a.price
+    })),
+    total,
+    customer: customer.trim(),
+    wa: wa.trim(),
+  };
+
+  function handleSelectStudio(s) {
+    setSelStudio(s); setSelPackage(null); setSelAddons({});
+  }
+  function handleAddonQty(id, delta) {
+    setSelAddons(prev => ({ ...prev, [id]: Math.max(0, (prev[id]||0) + delta) }));
+  }
+  function handleReset() {
+    setSelStudio(null); setSelPackage(null); setSelAddons({});
+    setCustomer(""); setWa(""); setStudioSearch("");
+  }
+
+  async function handleSave() {
+    if (!selStudio) { showToast("Pilih studio terlebih dahulu", "warn"); return; }
+    if (!selPackage) { showToast("Pilih paket terlebih dahulu", "warn"); return; }
+    setSaving(true);
+    const ok = await onSave({
+      studioId: selStudio.id, studioName: selStudio.name,
+      packageId: selPackage.id, packageName: selPackage.name, packagePrice: selPackage.price,
+      addons: trxPreview.addons, total,
+      customer: customer.trim(), wa: wa.trim(), status: "selesai"
+    });
+    setSaving(false);
+    if (ok) handleReset();
+  }
+
+  function handlePrint() {
+    if (!selStudio || !selPackage) { showToast("Lengkapi transaksi sebelum mencetak", "warn"); return; }
+    const w = window.open("","_blank","width=420,height=650");
+    if (w) { w.document.write(buildReceiptHTML(trxPreview)); w.document.close(); setTimeout(()=>w.print(),500); }
+  }
+
+  const cardBtn = (selected) => ({
+    border: `2px solid ${selected ? "#1d4ed8" : "#e5e7eb"}`,
+    background: selected ? "#1d4ed8" : "#fff",
+    color: selected ? "#fff" : "#374151",
+    borderRadius: 8, padding: "10px 8px", cursor: "pointer",
+    textAlign: "center", transition: "all .15s", width: "100%"
+  });
+
+  return (
+    <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>
+      {/* LEFT */}
+      <div style={{flex:"1 1 320px",minWidth:280,display:"flex",flexDirection:"column",gap:12}}>
+
+        {/* Studio */}
+        <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:10,padding:14}}>
+          <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:10,
+            textTransform:"uppercase",letterSpacing:".5px"}}>1. Pilih Studio</div>
+          <input placeholder="🔍 Cari studio..." value={studioSearch}
+            onChange={e=>setStudioSearch(e.target.value)}
+            style={{...INP,marginBottom:10}}/>
+          {activeStudios.length === 0 ? (
+            <div style={{color:"#9ca3af",fontSize:13,textAlign:"center",padding:"12px 0"}}>
+              Belum ada studio aktif.<br/>Tambahkan di menu <b>Admin</b>.
+            </div>
+          ) : filteredStudios.length === 0 ? (
+            <div style={{color:"#9ca3af",fontSize:13,textAlign:"center",padding:"8px 0"}}>
+              Studio tidak ditemukan.
+            </div>
+          ) : (
+            <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+              {filteredStudios.map(s => (
+                <button key={s.id} onClick={()=>handleSelectStudio(s)} style={{
+                  border:`2px solid ${selStudio?.id===s.id?"#1d4ed8":"#e5e7eb"}`,
+                  background:selStudio?.id===s.id?"#eff6ff":"#f9fafb",
+                  color:selStudio?.id===s.id?"#1d4ed8":"#374151",
+                  borderRadius:7,padding:"7px 13px",cursor:"pointer",fontSize:13,
+                  fontWeight:selStudio?.id===s.id?700:500,transition:"all .15s"}}>
+                  {s.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Package */}
+        <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:10,padding:14}}>
+          <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:10,
+            textTransform:"uppercase",letterSpacing:".5px"}}>2. Pilih Paket</div>
+          {!selStudio ? (
+            <div style={{color:"#9ca3af",fontSize:13,textAlign:"center",padding:"8px 0"}}>Pilih studio dulu.</div>
+          ) : studioPkgs.length === 0 ? (
+            <div style={{color:"#9ca3af",fontSize:13,textAlign:"center",padding:"8px 0"}}>
+              Belum ada paket. Tambahkan di Admin.
+            </div>
+          ) : (
+            <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fill,minmax(120px,1fr))",gap:8}}>
+              {studioPkgs.map(p => (
+                <button key={p.id} onClick={()=>setSelPackage(p)} style={cardBtn(selPackage?.id===p.id)}>
+                  <div style={{fontWeight:700,fontSize:13}}>{p.name}</div>
+                  <div style={{fontSize:14,marginTop:4,fontWeight:700}}>{formatRp(p.price)}</div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Add-ons */}
+        <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:10,padding:14}}>
+          <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:10,
+            textTransform:"uppercase",letterSpacing:".5px"}}>3. Add-On (Opsional)</div>
+          {!selStudio ? (
+            <div style={{color:"#9ca3af",fontSize:13,textAlign:"center",padding:"8px 0"}}>Pilih studio dulu.</div>
+          ) : studioAddons.length === 0 ? (
+            <div style={{color:"#9ca3af",fontSize:13,textAlign:"center",padding:"8px 0"}}>
+              Tidak ada add-on untuk studio ini.
+            </div>
+          ) : studioAddons.map(a => {
+            const qty = selAddons[a.id] || 0;
+            return (
+              <div key={a.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",
+                padding:"9px 0",borderBottom:"1px solid #f3f4f6"}}>
+                <div style={{flex:1}}>
+                  <div style={{fontSize:13,fontWeight:600}}>{a.name}</div>
+                  <div style={{fontSize:12,color:"#6b7280"}}>
+                    {formatRp(a.price)}/{a.unit}
+                    {qty > 0 && <span style={{color:"#1d4ed8",fontWeight:700,marginLeft:6}}>
+                      = {formatRp(qty*a.price)}
+                    </span>}
+                  </div>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:6}}>
+                  <button onClick={()=>handleAddonQty(a.id,-1)}
+                    style={{width:30,height:30,border:"1px solid #d1d5db",borderRadius:6,
+                      background:"#f9fafb",cursor:"pointer",fontSize:18,fontWeight:700,
+                      display:"flex",alignItems:"center",justifyContent:"center",color:"#374151"}}>−</button>
+                  <span style={{minWidth:24,textAlign:"center",fontWeight:700,fontSize:15}}>{qty}</span>
+                  <button onClick={()=>handleAddonQty(a.id,1)}
+                    style={{width:30,height:30,border:"none",borderRadius:6,
+                      background:"#1d4ed8",color:"#fff",cursor:"pointer",fontSize:18,fontWeight:700,
+                      display:"flex",alignItems:"center",justifyContent:"center"}}>+</button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Customer */}
+        <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:10,padding:14}}>
+          <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:10,
+            textTransform:"uppercase",letterSpacing:".5px"}}>Data Pelanggan (Opsional)</div>
+          <input placeholder="Nama Pelanggan" value={customer}
+            onChange={e=>setCustomer(e.target.value)} style={INP}/>
+          <input placeholder="Nomor WhatsApp" value={wa}
+            onChange={e=>setWa(e.target.value)} style={{...INP,marginBottom:0}}/>
+        </div>
+
+        {/* Buttons */}
+        <button onClick={handleSave} disabled={saving}
+          style={{background:saving?"#93c5fd":"#1d4ed8",color:"#fff",border:"none",borderRadius:9,
+            padding:"15px",fontSize:16,fontWeight:700,cursor:saving?"not-allowed":"pointer",
+            width:"100%",letterSpacing:".3px",transition:"background .2s"}}>
+          {saving ? "⏳ Menyimpan..." : "💾 Simpan Transaksi"}
+        </button>
+        <div style={{display:"flex",gap:8}}>
+          <button onClick={handlePrint}
+            style={{flex:1,background:"#059669",color:"#fff",border:"none",borderRadius:9,
+              padding:"13px 8px",fontSize:14,fontWeight:700,cursor:"pointer"}}>🖨️ Print Struk</button>
+          <button onClick={handleReset}
+            style={{flex:1,background:"#f3f4f6",color:"#374151",border:"1px solid #e5e7eb",borderRadius:9,
+              padding:"13px 8px",fontSize:14,fontWeight:700,cursor:"pointer"}}>🔄 Reset Form</button>
+        </div>
+      </div>
+
+      {/* RIGHT - Preview */}
+      <div style={{flex:"1 1 240px",minWidth:230,display:"flex",flexDirection:"column",gap:12}}>
+        <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:10,padding:14}}>
+          <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:12,
+            textTransform:"uppercase",letterSpacing:".5px"}}>Preview Struk</div>
+          <ReceiptPreview trx={trxPreview}/>
+        </div>
+        <div style={{background:"#1d4ed8",borderRadius:10,padding:18,textAlign:"center",color:"#fff"}}>
+          <div style={{fontSize:12,opacity:.8,marginBottom:4}}>GRAND TOTAL</div>
+          <div style={{fontSize:30,fontWeight:800,letterSpacing:"-1px"}}>{formatRp(total)}</div>
+          {selPackage && (
+            <div style={{fontSize:12,opacity:.75,marginTop:6}}>
+              Paket {formatRp(selPackage.price)} + Add-on {formatRp(addonTotal)}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// REPORT PAGE
+// ============================================================
+function ReportPage({ transactions }) {
+  const [tab, setTab] = useState("daily");
+  const now = nowJKT();
+  const [filterDate, setFilterDate] = useState(
+    `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`);
+  const [filterMonth, setFilterMonth] = useState(
+    `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`);
+  const [search, setSearch] = useState("");
+
+  const isCancel = t => t.status === "dibatalkan";
+
+  const dailyTrx = transactions.filter(t => {
+    const fk = filterDate.replace(/-/g,"");
+    const matchDate = t.dateKey === fk;
+    const matchSearch = !search || t.id.includes(search.toUpperCase()) ||
+      (t.customer||"").toLowerCase().includes(search.toLowerCase()) ||
+      (t.studioName||"").toLowerCase().includes(search.toLowerCase());
+    return matchDate && matchSearch;
+  }).sort((a,b) => b.timestamp - a.timestamp);
+
+  const dailyIncome = dailyTrx.filter(t=>!isCancel(t)).reduce((s,t)=>s+t.total,0);
+
+  const monthlyTrx = transactions.filter(t => {
+    const fmk = filterMonth.replace("-","");
+    const matchMonth = t.monthKey === fmk;
+    const matchSearch = !search || t.id.includes(search.toUpperCase()) ||
+      (t.customer||"").toLowerCase().includes(search.toLowerCase()) ||
+      (t.studioName||"").toLowerCase().includes(search.toLowerCase());
+    return matchMonth && matchSearch;
+  }).sort((a,b) => b.timestamp - a.timestamp);
+
+  const monthIncome = monthlyTrx.filter(t=>!isCancel(t)).reduce((s,t)=>s+t.total,0);
+
+  const byDay = {};
+  monthlyTrx.forEach(t => {
+    if (!byDay[t.dateKey]) byDay[t.dateKey] = {count:0,total:0};
+    byDay[t.dateKey].count++;
+    if (!isCancel(t)) byDay[t.dateKey].total += t.total;
+  });
+  const dayKeys = Object.keys(byDay).sort((a,b)=>b.localeCompare(a));
+
+  function handlePrintReport(data, title) {
+    const rows = data.map(t => `
+      <tr>
+        <td>${t.datetime||"-"}</td>
+        <td style="font-family:monospace;font-size:11px">${t.id}</td>
+        <td>${t.customer||"-"}</td>
+        <td>${t.studioName}</td>
+        <td style="text-align:right;font-weight:bold">Rp${(t.total||0).toLocaleString("id-ID")}</td>
+        <td><span style="padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;
+          background:${t.status==="selesai"?"#dcfce7":"#fee2e2"};
+          color:${t.status==="selesai"?"#166534":"#991b1b"}">${t.status}</span></td>
+      </tr>`).join("");
+    const total = data.filter(t=>!isCancel(t)).reduce((s,t)=>s+t.total,0);
+    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
+      <title>${title}</title>
+      <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:system-ui,sans-serif;font-size:13px;padding:20px}
+      h2{margin-bottom:4px}p{color:#666;margin-bottom:16px}
+      table{width:100%;border-collapse:collapse}th{background:#f3f4f6;padding:8px 10px;text-align:left;font-size:12px}
+      td{padding:7px 10px;border-bottom:1px solid #f3f4f6}
+      .total{margin-top:12px;font-size:16px;font-weight:bold;text-align:right}
+      </style></head><body>
+      <h2>KASIR STUDIO 2026</h2>
+      <p>${title} — Dicetak: ${fmtDate(nowJKT())}</p>
+      <table><thead><tr>
+        <th>Waktu</th><th>ID</th><th>Pelanggan</th><th>Studio</th><th>Total</th><th>Status</th>
+      </tr></thead><tbody>${rows}</tbody></table>
+      <div class="total">Total Pemasukan: Rp${total.toLocaleString("id-ID")}</div>
+      </body></html>`;
+    const w = window.open("","_blank");
+    if (w) { w.document.write(html); w.document.close(); setTimeout(()=>w.print(),500); }
+  }
+
+  const TH = {background:"#f9fafb",padding:"9px 12px",textAlign:"left",fontSize:12,
+    fontWeight:700,color:"#6b7280",borderBottom:"2px solid #e5e7eb",whiteSpace:"nowrap"};
+  const TD = {padding:"9px 12px",fontSize:13,borderBottom:"1px solid #f3f4f6",verticalAlign:"middle"};
+  const INP2 = {border:"1px solid #d1d5db",borderRadius:7,padding:"8px 11px",fontSize:14,outline:"none",background:"#fff"};
+
+  const badge = s => ({
+    display:"inline-block",padding:"3px 9px",borderRadius:12,fontSize:11,fontWeight:700,
+    background:s==="selesai"?"#dcfce7":"#fee2e2",color:s==="selesai"?"#166534":"#991b1b"
+  });
+
+  const summaryCard = (label, val, accent) => (
+    <div style={{flex:"1 1 140px",minWidth:130,background:accent?"#1d4ed8":"#f0fdf4",
+      color:accent?"#fff":"#166534",borderRadius:9,padding:"13px 15px"}}>
+      <div style={{fontSize:12,opacity:.8,marginBottom:3}}>{label}</div>
+      <div style={{fontWeight:700,fontSize:accent?20:17}}>{val}</div>
+    </div>
+  );
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      <div style={{display:"flex",gap:2,background:"#f3f4f6",borderRadius:8,padding:3,width:"fit-content"}}>
+        {[["daily","📅 Harian"],["monthly","📆 Bulanan"]].map(([k,l]) => (
+          <button key={k} onClick={()=>{setTab(k);setSearch("");}}
+            style={{padding:"8px 18px",borderRadius:6,border:"none",cursor:"pointer",fontWeight:600,fontSize:14,
+              background:tab===k?"#fff":"transparent",color:tab===k?"#1d4ed8":"#6b7280",
+              boxShadow:tab===k?"0 1px 4px rgba(0,0,0,.1)":"none",transition:"all .15s"}}>{l}</button>
+        ))}
+      </div>
+
+      {tab==="daily" && (
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+            <input type="date" value={filterDate} onChange={e=>setFilterDate(e.target.value)} style={INP2}/>
+            <input placeholder="🔍 Cari ID / Pelanggan / Studio..." value={search}
+              onChange={e=>setSearch(e.target.value)} style={{...INP2,flex:1,minWidth:180}}/>
+            <button onClick={()=>handlePrintReport(dailyTrx,`Laporan Harian ${filterDate}`)}
+              style={{background:"#059669",color:"#fff",border:"none",borderRadius:7,
+                padding:"8px 16px",fontSize:13,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"}}>
+              🖨️ Print
+            </button>
+          </div>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+            {summaryCard("Jumlah Transaksi", dailyTrx.length)}
+            {summaryCard("Total Pemasukan", formatRp(dailyIncome), true)}
+          </div>
+          <div style={{overflowX:"auto",background:"#fff",borderRadius:9,border:"1px solid #e5e7eb"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",minWidth:560}}>
+              <thead><tr>
+                {["Jam","ID Transaksi","Pelanggan","Studio","Total","Status"].map(h=>(
+                  <th key={h} style={TH}>{h}</th>
+                ))}
+              </tr></thead>
+              <tbody>
+                {dailyTrx.length === 0 ? (
+                  <tr><td colSpan={6} style={{...TD,textAlign:"center",color:"#9ca3af",padding:"30px"}}>
+                    Tidak ada transaksi untuk tanggal ini.
+                  </td></tr>
+                ) : dailyTrx.map(t => (
+                  <tr key={t.id}>
+                    <td style={TD}>{(t.datetime||"").split(" ")[1]||"-"}</td>
+                    <td style={{...TD,fontFamily:"monospace",fontSize:12}}>{t.id}</td>
+                    <td style={TD}>{t.customer||"-"}</td>
+                    <td style={TD}>{t.studioName}</td>
+                    <td style={{...TD,fontWeight:700}}>{formatRp(t.total)}</td>
+                    <td style={TD}><span style={badge(t.status)}>{t.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab==="monthly" && (
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",alignItems:"center"}}>
+            <input type="month" value={filterMonth} onChange={e=>setFilterMonth(e.target.value)} style={INP2}/>
+            <input placeholder="🔍 Cari ID / Pelanggan / Studio..." value={search}
+              onChange={e=>setSearch(e.target.value)} style={{...INP2,flex:1,minWidth:180}}/>
+            <button onClick={()=>handlePrintReport(monthlyTrx,`Rekap Bulanan ${fmtMonthLabel(filterMonth.replace("-",""))}`)}
+              style={{background:"#059669",color:"#fff",border:"none",borderRadius:7,
+                padding:"8px 16px",fontSize:13,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"}}>
+              🖨️ Print
+            </button>
+          </div>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+            {summaryCard(`Transaksi ${fmtMonthLabel(filterMonth.replace("-",""))}`, monthlyTrx.length)}
+            {summaryCard("Total Pemasukan", formatRp(monthIncome), true)}
+          </div>
+          <div style={{fontWeight:700,fontSize:13,color:"#374151"}}>Rekap Per Hari</div>
+          <div style={{overflowX:"auto",background:"#fff",borderRadius:9,border:"1px solid #e5e7eb"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",minWidth:380}}>
+              <thead><tr>
+                {["Tanggal","Jumlah Transaksi","Total Pemasukan"].map(h=>(
+                  <th key={h} style={TH}>{h}</th>
+                ))}
+              </tr></thead>
+              <tbody>
+                {dayKeys.length === 0 ? (
+                  <tr><td colSpan={3} style={{...TD,textAlign:"center",color:"#9ca3af",padding:"30px"}}>
+                    Tidak ada data untuk bulan ini.
+                  </td></tr>
+                ) : dayKeys.map(dk => {
+                  const d = `${dk.slice(6,8)}/${dk.slice(4,6)}/${dk.slice(0,4)}`;
+                  return (
+                    <tr key={dk}>
+                      <td style={TD}>{d}</td>
+                      <td style={TD}>{byDay[dk].count}</td>
+                      <td style={{...TD,fontWeight:700}}>{formatRp(byDay[dk].total)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div style={{fontWeight:700,fontSize:13,color:"#374151"}}>Detail Semua Transaksi</div>
+          <div style={{overflowX:"auto",background:"#fff",borderRadius:9,border:"1px solid #e5e7eb"}}>
+            <table style={{width:"100%",borderCollapse:"collapse",minWidth:560}}>
+              <thead><tr>
+                {["Waktu","ID Transaksi","Pelanggan","Studio","Total","Status"].map(h=>(
+                  <th key={h} style={TH}>{h}</th>
+                ))}
+              </tr></thead>
+              <tbody>
+                {monthlyTrx.length === 0 ? (
+                  <tr><td colSpan={6} style={{...TD,textAlign:"center",color:"#9ca3af",padding:"30px"}}>
+                    Tidak ada transaksi.
+                  </td></tr>
+                ) : monthlyTrx.map(t => (
+                  <tr key={t.id}>
+                    <td style={{...TD,fontSize:12}}>{t.datetime||"-"}</td>
+                    <td style={{...TD,fontFamily:"monospace",fontSize:12}}>{t.id}</td>
+                    <td style={TD}>{t.customer||"-"}</td>
+                    <td style={TD}>{t.studioName}</td>
+                    <td style={{...TD,fontWeight:700}}>{formatRp(t.total)}</td>
+                    <td style={TD}><span style={badge(t.status)}>{t.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// ADMIN PAGE
+// ============================================================
+function AdminPage({ studios, packages, addons, onUpdate, showToast }) {
+  const [tab, setTab] = useState("studio");
+  const [modal, setModal] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const [form, setForm] = useState({});
+
+  function setF(k,v){ setForm(f=>({...f,[k]:v})); }
+  function openAdd(type){ setForm({type}); setModal("form"); }
+  function openEdit(type,item){ setForm({type,...item}); setModal("form"); }
+
+  function handleSave(){
+    if(form.type==="studio"){
+      if(!form.name?.trim()){ showToast("Nama studio wajib diisi","warn"); return; }
+      if(modal==="form" && !form.id){
+        onUpdate("addStudio",{id:uid(),name:form.name.trim(),desc:form.desc||"",active:true});
+      } else {
+        onUpdate("editStudio",{id:form.id,name:form.name.trim(),desc:form.desc||"",active:form.active!==false});
+      }
+    } else if(form.type==="package"){
+      if(!form.studioId){ showToast("Pilih studio","warn"); return; }
+      if(!form.name?.trim()){ showToast("Nama paket wajib diisi","warn"); return; }
+      if(!form.price||isNaN(parseInt(form.price))||parseInt(form.price)<=0){ showToast("Harga tidak valid","warn"); return; }
+      if(!form.id){
+        onUpdate("addPackage",{id:uid(),studioId:form.studioId,name:form.name.trim(),price:parseInt(form.price)});
+      } else {
+        onUpdate("editPackage",{id:form.id,studioId:form.studioId,name:form.name.trim(),price:parseInt(form.price)});
+      }
+    } else if(form.type==="addon"){
+      if(!form.studioId){ showToast("Pilih studio","warn"); return; }
+      if(!form.name?.trim()){ showToast("Nama add-on wajib diisi","warn"); return; }
+      if(!form.price||isNaN(parseInt(form.price))||parseInt(form.price)<=0){ showToast("Harga tidak valid","warn"); return; }
+      if(!form.unit?.trim()){ showToast("Satuan wajib diisi","warn"); return; }
+      if(!form.id){
+        onUpdate("addAddon",{id:uid(),studioId:form.studioId,name:form.name.trim(),price:parseInt(form.price),unit:form.unit.trim()});
+      } else {
+        onUpdate("editAddon",{id:form.id,studioId:form.studioId,name:form.name.trim(),price:parseInt(form.price),unit:form.unit.trim()});
+      }
+    }
+    setModal(null); setForm({});
+  }
+
+  function doDelete(){
+    const {type,id} = confirm;
+    if(type==="studio") onUpdate("deleteStudio",id);
+    else if(type==="package") onUpdate("deletePackage",id);
+    else onUpdate("deleteAddon",id);
+    setConfirm(null);
+  }
+
+  const tabBtn = (k,l) => (
+    <button key={k} onClick={()=>setTab(k)}
+      style={{padding:"8px 16px",borderRadius:6,border:"none",cursor:"pointer",fontWeight:600,fontSize:13,
+        background:tab===k?"#fff":"transparent",color:tab===k?"#1d4ed8":"#6b7280",
+        boxShadow:tab===k?"0 1px 4px rgba(0,0,0,.1)":"none",transition:"all .15s"}}>{l}</button>
+  );
+
+  const rowCard = (children) => (
+    <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:9,padding:"12px 14px",
+      display:"flex",alignItems:"center",justifyContent:"space-between",flexWrap:"wrap",gap:8,marginBottom:6}}>
+      {children}
+    </div>
+  );
+
+  const actionBtn = (label,bg,color,onClick) => (
+    <button onClick={onClick} style={{background:bg,color,border:"none",borderRadius:6,
+      padding:"6px 13px",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap"}}>
+      {label}
+    </button>
+  );
+
+  const modalTitle = form.id
+    ? `Edit ${form.type==="studio"?"Studio":form.type==="package"?"Paket":"Add-On"}`
+    : `Tambah ${form.type==="studio"?"Studio":form.type==="package"?"Paket":"Add-On"}`;
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:16}}>
+      <div style={{display:"flex",gap:2,background:"#f3f4f6",borderRadius:8,padding:3,width:"fit-content",flexWrap:"wrap"}}>
+        {tabBtn("studio","🏠 Studio")}
+        {tabBtn("package","📦 Paket")}
+        {tabBtn("addon","➕ Add-On")}
+      </div>
+
+      {/* STUDIO */}
+      {tab==="studio" && (
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <span style={{fontWeight:700,fontSize:15}}>Studio ({studios.length})</span>
+            <button onClick={()=>openAdd("studio")}
+              style={{background:"#1d4ed8",color:"#fff",border:"none",borderRadius:7,
+                padding:"8px 16px",fontSize:13,fontWeight:700,cursor:"pointer"}}>+ Tambah Studio</button>
+          </div>
+          {studios.length===0 && (
+            <div style={{color:"#9ca3af",fontSize:14,padding:"30px",textAlign:"center",
+              background:"#f9fafb",borderRadius:9,border:"1px dashed #e5e7eb"}}>
+              Belum ada studio. Klik <b>"+ Tambah Studio"</b> untuk memulai.
+            </div>
+          )}
+          {studios.map(s => rowCard(
+            <>
+              <div style={{flex:1,minWidth:160}}>
+                <div style={{fontWeight:700,fontSize:14}}>{s.name}</div>
+                {s.desc && <div style={{fontSize:12,color:"#6b7280",marginTop:2}}>{s.desc}</div>}
+                <span style={{display:"inline-block",marginTop:5,padding:"2px 9px",borderRadius:12,fontSize:11,fontWeight:700,
+                  background:s.active?"#dcfce7":"#fee2e2",color:s.active?"#166534":"#991b1b"}}>
+                  {s.active?"● Aktif":"○ Nonaktif"}
+                </span>
+              </div>
+              <div style={{display:"flex",gap:6,flexWrap:"wrap"}}>
+                {actionBtn(s.active?"Nonaktifkan":"Aktifkan",s.active?"#fef3c7":"#d1fae5",s.active?"#92400e":"#065f46",()=>onUpdate("toggleStudio",s.id))}
+                {actionBtn("Edit","#f3f4f6","#374151",()=>openEdit("studio",s))}
+                {actionBtn("Hapus","#fee2e2","#dc2626",()=>setConfirm({type:"studio",id:s.id}))}
+              </div>
+            </>
+          ))}
+        </div>
+      )}
+
+      {/* PACKAGE */}
+      {tab==="package" && (
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <span style={{fontWeight:700,fontSize:15}}>Paket ({packages.length})</span>
+            <button onClick={()=>openAdd("package")}
+              style={{background:"#1d4ed8",color:"#fff",border:"none",borderRadius:7,
+                padding:"8px 16px",fontSize:13,fontWeight:700,cursor:"pointer"}}>+ Tambah Paket</button>
+          </div>
+          {studios.map(s => {
+            const pkgs = packages.filter(p=>p.studioId===s.id);
+            return (
+              <div key={s.id} style={{marginBottom:16}}>
+                <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:7,
+                  textTransform:"uppercase",letterSpacing:".5px",display:"flex",alignItems:"center",gap:6}}>
+                  <span style={{background:"#e0e7ff",color:"#3730a3",padding:"2px 8px",borderRadius:4}}>{s.name}</span>
+                  <span>{pkgs.length} paket</span>
+                </div>
+                {pkgs.length===0 && (
+                  <div style={{color:"#9ca3af",fontSize:13,padding:"8px 12px",background:"#f9fafb",borderRadius:7}}>
+                    Belum ada paket untuk studio ini.
+                  </div>
+                )}
+                {pkgs.map(p => rowCard(
+                  <>
+                    <div>
+                      <span style={{fontWeight:600,fontSize:14}}>{p.name}</span>
+                      <span style={{marginLeft:10,color:"#1d4ed8",fontWeight:800,fontSize:15}}>{formatRp(p.price)}</span>
+                    </div>
+                    <div style={{display:"flex",gap:6}}>
+                      {actionBtn("Edit","#f3f4f6","#374151",()=>openEdit("package",p))}
+                      {actionBtn("Hapus","#fee2e2","#dc2626",()=>setConfirm({type:"package",id:p.id}))}
+                    </div>
+                  </>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ADDON */}
+      {tab==="addon" && (
+        <div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <span style={{fontWeight:700,fontSize:15}}>Add-On ({addons.length})</span>
+            <button onClick={()=>openAdd("addon")}
+              style={{background:"#1d4ed8",color:"#fff",border:"none",borderRadius:7,
+                padding:"8px 16px",fontSize:13,fontWeight:700,cursor:"pointer"}}>+ Tambah Add-On</button>
+          </div>
+          {studios.map(s => {
+            const ads = addons.filter(a=>a.studioId===s.id);
+            return (
+              <div key={s.id} style={{marginBottom:16}}>
+                <div style={{fontWeight:700,fontSize:12,color:"#6b7280",marginBottom:7,
+                  textTransform:"uppercase",letterSpacing:".5px",display:"flex",alignItems:"center",gap:6}}>
+                  <span style={{background:"#e0e7ff",color:"#3730a3",padding:"2px 8px",borderRadius:4}}>{s.name}</span>
+                  <span>{ads.length} add-on</span>
+                </div>
+                {ads.length===0 && (
+                  <div style={{color:"#9ca3af",fontSize:13,padding:"8px 12px",background:"#f9fafb",borderRadius:7}}>
+                    Belum ada add-on untuk studio ini.
+                  </div>
+                )}
+                {ads.map(a => rowCard(
+                  <>
+                    <div>
+                      <span style={{fontWeight:600,fontSize:14}}>{a.name}</span>
+                      <span style={{marginLeft:10,color:"#1d4ed8",fontWeight:800,fontSize:15}}>{formatRp(a.price)}</span>
+                      <span style={{marginLeft:6,color:"#6b7280",fontSize:12}}>/ {a.unit}</span>
+                    </div>
+                    <div style={{display:"flex",gap:6}}>
+                      {actionBtn("Edit","#f3f4f6","#374151",()=>openEdit("addon",a))}
+                      {actionBtn("Hapus","#fee2e2","#dc2626",()=>setConfirm({type:"addon",id:a.id}))}
+                    </div>
+                  </>
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* MODAL FORM */}
+      {modal==="form" && (
+        <Modal title={modalTitle} onClose={()=>{setModal(null);setForm({});}}>
+          {(form.type==="package"||form.type==="addon") && (
+            <>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Studio</label>
+              <select value={form.studioId||""} onChange={e=>setF("studioId",e.target.value)} style={INP}>
+                <option value="">-- Pilih Studio --</option>
+                {studios.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </>
+          )}
+          {form.type==="studio" && (
+            <>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Nama Studio *</label>
+              <input value={form.name||""} onChange={e=>setF("name",e.target.value)}
+                placeholder="Contoh: Photobooth Vintage" style={INP}/>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Deskripsi (opsional)</label>
+              <input value={form.desc||""} onChange={e=>setF("desc",e.target.value)}
+                placeholder="Deskripsi singkat" style={INP}/>
+            </>
+          )}
+          {form.type==="package" && (
+            <>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Nama Paket *</label>
+              <input value={form.name||""} onChange={e=>setF("name",e.target.value)}
+                placeholder="Contoh: 3 Orang" style={INP}/>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Harga (Rp) *</label>
+              <input type="number" min="0" value={form.price||""} onChange={e=>setF("price",e.target.value)}
+                placeholder="Contoh: 35000" style={INP}/>
+            </>
+          )}
+          {form.type==="addon" && (
+            <>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Nama Add-On *</label>
+              <input value={form.name||""} onChange={e=>setF("name",e.target.value)}
+                placeholder="Contoh: Tambah Orang" style={INP}/>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Harga (Rp) *</label>
+              <input type="number" min="0" value={form.price||""} onChange={e=>setF("price",e.target.value)}
+                placeholder="Contoh: 10000" style={INP}/>
+              <label style={{fontSize:13,fontWeight:600,color:"#374151",display:"block",marginBottom:5}}>Satuan *</label>
+              <input value={form.unit||""} onChange={e=>setF("unit",e.target.value)}
+                placeholder="orang / cetak / jam / sesi / pcs" style={INP}/>
+            </>
+          )}
+          <div style={{display:"flex",gap:8,justifyContent:"flex-end",marginTop:6}}>
+            <button onClick={()=>{setModal(null);setForm({});}}
+              style={{background:"#f3f4f6",color:"#374151",border:"none",borderRadius:7,
+                padding:"9px 20px",fontWeight:600,fontSize:14,cursor:"pointer"}}>Batal</button>
+            <button onClick={handleSave}
+              style={{background:"#1d4ed8",color:"#fff",border:"none",borderRadius:7,
+                padding:"9px 20px",fontWeight:600,fontSize:14,cursor:"pointer"}}>💾 Simpan</button>
+          </div>
+        </Modal>
+      )}
+
+      {confirm && (
+        <ConfirmModal msg="Yakin ingin menghapus data ini? Tindakan ini tidak bisa dibatalkan."
+          onConfirm={doDelete} onCancel={()=>setConfirm(null)}/>
+      )}
+    </div>
+  );
+}
+
+// ============================================================
+// MAIN APP
+// ============================================================
+function App() {
+  const [page, setPage] = useState("trx");
+  const [studios, setStudios] = useState([]);
+  const [packages, setPackages] = useState([]);
+  const [addons, setAddons] = useState([]);
+  const [transactions, setTransactions] = useState([]);
+  const [seqMap, setSeqMap] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState(null);
+  const toastRef = useRef(0);
+
+  function showToast(msg, type="success") {
+    const key = ++toastRef.current;
+    setToast({msg, type, key});
+  }
+
+  // INIT
+  useEffect(() => {
+    let s = DB.get("studios");
+    let p = DB.get("packages");
+    let a = DB.get("addons");
+    let t = DB.get("transactions");
+    let sq = DB.get("seqMap");
+
+    if (!s || s.length === 0) {
+      const sid1=uid(), sid2=uid(), sid3=uid();
+      s = [
+        {id:sid1,name:"Photobooth",desc:"Studio foto booth modern",active:true},
+        {id:sid2,name:"Self Foto Polos",desc:"Foto mandiri background polos",active:true},
+        {id:sid3,name:"Photo Session",desc:"Sesi foto profesional",active:true},
+      ];
+      p = [
+        {id:uid(),studioId:sid1,name:"2 Orang",price:25000},
+        {id:uid(),studioId:sid1,name:"3 Orang",price:35000},
+        {id:uid(),studioId:sid1,name:"5 Orang",price:50000},
+        {id:uid(),studioId:sid2,name:"Solo",price:20000},
+        {id:uid(),studioId:sid2,name:"2 Orang",price:30000},
+        {id:uid(),studioId:sid3,name:"Basic Session",price:75000},
+        {id:uid(),studioId:sid3,name:"Full Session",price:150000},
+      ];
+      a = [
+        {id:uid(),studioId:sid1,name:"Tambah Orang",price:10000,unit:"orang"},
+        {id:uid(),studioId:sid1,name:"Extra Cetak",price:5000,unit:"lembar"},
+        {id:uid(),studioId:sid3,name:"Outdoor Session",price:50000,unit:"sesi"},
+        {id:uid(),studioId:sid3,name:"Extra Edit",price:25000,unit:"foto"},
+      ];
+      DB.set("studios",s); DB.set("packages",p); DB.set("addons",a);
+    }
+
+    setStudios(s||[]);
+    setPackages(p||[]);
+    setAddons(a||[]);
+    setTransactions(t||[]);
+    setSeqMap(sq||{});
+    setLoading(false);
+  }, []);
+
+  function handleSaveTrx(data) {
+    const now = nowJKT();
+    const dateKey = fmtDateKey(now);
+    const monthKey = fmtMonthKey(now);
+    const seq = (seqMap[dateKey]||0) + 1;
+    const newSeqMap = {...seqMap, [dateKey]:seq};
+    const trx = {
+      ...data,
+      id: genTrxId(dateKey, seq),
+      datetime: fmtDate(now),
+      timestamp: now.getTime(),
+      dateKey, monthKey,
+    };
+    const newTrx = [trx, ...transactions];
+    DB.set("transactions", newTrx);
+    DB.set("seqMap", newSeqMap);
+    setTransactions(newTrx);
+    setSeqMap(newSeqMap);
+    showToast("✅ Transaksi berhasil disimpan!");
+    return true;
+  }
+
+  function handleUpdate(action, payload) {
+    let s=[...studios], p=[...packages], a=[...addons];
+    if(action==="addStudio"){ s=[...s,payload]; }
+    else if(action==="editStudio"){ s=s.map(x=>x.id===payload.id?payload:x); }
+    else if(action==="deleteStudio"){
+      s=s.filter(x=>x.id!==payload);
+      p=p.filter(x=>x.studioId!==payload);
+      a=a.filter(x=>x.studioId!==payload);
+    }
+    else if(action==="toggleStudio"){ s=s.map(x=>x.id===payload?{...x,active:!x.active}:x); }
+    else if(action==="addPackage"){ p=[...p,payload]; }
+    else if(action==="editPackage"){ p=p.map(x=>x.id===payload.id?payload:x); }
+    else if(action==="deletePackage"){ p=p.filter(x=>x.id!==payload); }
+    else if(action==="addAddon"){ a=[...a,payload]; }
+    else if(action==="editAddon"){ a=a.map(x=>x.id===payload.id?payload:x); }
+    else if(action==="deleteAddon"){ a=a.filter(x=>x.id!==payload); }
+    DB.set("studios",s); DB.set("packages",p); DB.set("addons",a);
+    setStudios(s); setPackages(p); setAddons(a);
+    showToast("✅ Data berhasil disimpan");
+  }
+
+  // Today summary
+  const now = nowJKT();
+  const todayKey = fmtDateKey(now);
+  const todayTrx = transactions.filter(t=>t.dateKey===todayKey&&t.status!=="dibatalkan");
+  const todayIncome = todayTrx.reduce((s,t)=>s+t.total,0);
+  const last5 = transactions.slice(0,5);
+
+  const navBtn = (k,l) => (
+    <button onClick={()=>setPage(k)}
+      style={{padding:"8px 16px",border:"none",cursor:"pointer",fontWeight:600,fontSize:14,
+        background:page===k?"#1d4ed8":"transparent",color:page===k?"#fff":"#374151",
+        borderRadius:6,transition:"all .15s",whiteSpace:"nowrap"}}>
+      {l}
+    </button>
+  );
+
+  if(loading) return (
+    <div style={{display:"flex",height:"100vh",alignItems:"center",justifyContent:"center",
+      background:"#f8fafc",flexDirection:"column",gap:14}}>
+      <div style={{fontSize:32,fontWeight:800,color:"#1d4ed8",letterSpacing:"-1px"}}>📸 KASIR STUDIO 2026</div>
+      <div style={{fontSize:14,color:"#6b7280"}}>Memuat aplikasi...</div>
+    </div>
+  );
+
+  return (
+    <div style={{minHeight:"100vh",background:"#f1f5f9",fontFamily:"system-ui,-apple-system,sans-serif"}}>
+      {/* NAVBAR */}
+      <nav className="no-print" style={{background:"#fff",borderBottom:"1px solid #e5e7eb",
+        position:"sticky",top:0,zIndex:100,boxShadow:"0 1px 4px rgba(0,0,0,.06)"}}>
+        <div style={{maxWidth:1200,margin:"0 auto",padding:"0 16px",
+          display:"flex",alignItems:"center",justifyContent:"space-between",height:54}}>
+          <span style={{fontWeight:800,fontSize:16,color:"#1d4ed8",letterSpacing:"-.3px",
+            cursor:"pointer",userSelect:"none"}} onClick={()=>setPage("trx")}>
+            📸 KASIR STUDIO 2026
+          </span>
+          <div style={{display:"flex",gap:2,background:"#f3f4f6",borderRadius:8,padding:3}}>
+            {navBtn("trx","Transaksi")}
+            {navBtn("report","Laporan")}
+            {navBtn("admin","Admin")}
+          </div>
+        </div>
+      </nav>
+
+      <div style={{maxWidth:1200,margin:"0 auto",padding:16}}>
+        {/* SUMMARY STRIP - only on trx page */}
+        {page==="trx" && (
+          <div className="no-print" style={{marginBottom:16}}>
+            <div style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:10}}>
+              {[
+                {icon:"🧾",label:"Transaksi Hari Ini",val:todayTrx.length},
+                {icon:"💰",label:"Pemasukan Hari Ini",val:formatRp(todayIncome),accent:true},
+                {icon:"🏠",label:"Studio Aktif",val:studios.filter(s=>s.active).length},
+              ].map((c,i)=>(
+                <div key={i} style={{flex:"1 1 130px",minWidth:120,
+                  background:c.accent?"#1d4ed8":"#fff",
+                  color:c.accent?"#fff":"#374151",
+                  borderRadius:9,padding:"12px 14px",
+                  border:c.accent?"none":"1px solid #e5e7eb",
+                  display:"flex",alignItems:"center",gap:10}}>
+                  <span style={{fontSize:24}}>{c.icon}</span>
+                  <div>
+                    <div style={{fontSize:11,opacity:.75,marginBottom:2}}>{c.label}</div>
+                    <div style={{fontWeight:700,fontSize:c.accent?18:16}}>{c.val}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {last5.length>0 && (
+              <div style={{background:"#fff",border:"1px solid #e5e7eb",borderRadius:9,
+                padding:"10px 14px"}}>
+                <div style={{fontWeight:700,fontSize:11,color:"#6b7280",marginBottom:8,
+                  textTransform:"uppercase",letterSpacing:".5px"}}>5 Transaksi Terakhir</div>
+                {last5.map(t=>(
+                  <div key={t.id} style={{display:"flex",justifyContent:"space-between",
+                    alignItems:"center",padding:"5px 0",borderBottom:"1px solid #f3f4f6",fontSize:13,gap:8}}>
+                    <span style={{color:"#9ca3af",fontSize:11,fontFamily:"monospace",whiteSpace:"nowrap"}}>{t.id}</span>
+                    <span style={{fontWeight:600,color:"#374151",flex:1,textAlign:"center"}}>{t.studioName}</span>
+                    <span style={{fontWeight:700,color:"#1d4ed8",whiteSpace:"nowrap"}}>{formatRp(t.total)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {page==="trx" && <TransactionPage studios={studios} packages={packages} addons={addons} onSave={handleSaveTrx} showToast={showToast}/>}
+        {page==="report" && <ReportPage transactions={transactions}/>}
+        {page==="admin" && <AdminPage studios={studios} packages={packages} addons={addons} onUpdate={handleUpdate} showToast={showToast}/>}
+      </div>
+
+      {toast && <Toast key={toast.key} msg={toast.msg} type={toast.type} onClose={()=>setToast(null)}/>}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
